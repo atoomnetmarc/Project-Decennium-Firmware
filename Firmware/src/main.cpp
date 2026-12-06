@@ -16,11 +16,77 @@
 DoubleResetDetector *drd;
 
 #include "main.h"
+#include "services/ConfigStore.h"
+
+#include <ConfigStoreCli.h>
+#include <SerialCli.h>
+
+#include <cstring>
+
+#ifndef PRODUCT_VERSION
+#define PRODUCT_VERSION "unknown"
+#endif
 
 #define Sprintf(f, ...) ({ char* s; asprintf(&s, f, __VA_ARGS__); String r = s; free(s); r; })
 
 const char *mqtt_server = "hoera10jaar.revspace.nl";
-String my_hostname = "decennium-";
+config::ConfigStore configStore(config::storage());
+
+static cli::SerialCli serialCli([](const char *data, size_t len) {
+    Serial.write(reinterpret_cast<const uint8_t *>(data), len);
+}, "Decennium - Serial Commands");
+
+static void feedSerialCli() {
+    while (Serial.available()) {
+        serialCli.feed(Serial.read());
+    }
+}
+
+static void registerSerialCliCommands() {
+    config::registerConfigCommands(serialCli, configStore);
+
+    serialCli.registerCommand({"config", [](int, char **) {
+        serialCli.writef("hostname: %s\r\n", configStore.hostname());
+        serialCli.writef("wifi:     %s\r\n", config::getWifiSsid(configStore));
+        serialCli.writef("otapass:  %s\r\n", config::getOtaPassword(configStore));
+        serialCli.writef("timezone: %s\r\n", configStore.timeConfig().timezone);
+    }, "Show stored configuration"});
+
+    serialCli.registerCommand({"info", [](int, char **) {
+        serialCli.writef("version: %s\r\n", PRODUCT_VERSION);
+    }, "Show firmware version"});
+
+    serialCli.registerCommand({"otapass", [](int argc, char **argv) {
+        if (argc < 2) {
+            serialCli.writef("otapass: %s\r\n", config::getOtaPassword(configStore));
+            return;
+        }
+        if (!config::setOtaPassword(configStore, argv[1])) {
+            serialCli.write("ERROR: could not store OTA password\r\n");
+            return;
+        }
+        serialCli.writef("otapass: %s\r\n", config::getOtaPassword(configStore));
+    }, "Show or set the OTA password: otapass [password]"});
+
+    serialCli.registerCommand({"net", [](int, char **) {
+        serialCli.writef("wifi: %s\r\n", WiFi.isConnected() ? "connected" : "disconnected");
+        if (WiFi.isConnected()) {
+            serialCli.writef("ssid: %s\r\n", WiFi.SSID().c_str());
+            serialCli.writef("ip:   %s\r\n", WiFi.localIP().toString().c_str());
+        }
+    }, "Show WiFi status"});
+
+    serialCli.registerCommand({"reboot", [](int argc, char **argv) {
+        if (argc >= 2 && std::strcmp(argv[1], "yes-really") == 0) {
+            serialCli.write("Rebooting...\r\n");
+            delay(200);
+            ESP.restart();
+            return;
+        }
+        serialCli.write("WARNING: this reboots the device.\r\n");
+        serialCli.write("Repeat with 'reboot yes-really' to proceed.\r\n");
+    }, "Trigger reboot (two-step)"});
+}
 
 // NeoPixelBus settings
 const uint16_t PixelCount = 15;
@@ -40,13 +106,13 @@ WiFiEventHandler wifiDisconnectHandler;
 Ticker wifiReconnectTimer;
 
 void connectToWifi() {
-    String ssid = read("/wifi-ssid");
-    String pw = read("/wifi-password");
+    const char *ssid = config::getWifiSsid(configStore);
+    const char *pw = config::getWifiPassword(configStore);
 
-    Serial.printf("Connecting to Wi-Fi SSID %s...\n", ssid.c_str());
+    Serial.printf("Connecting to Wi-Fi SSID %s...\n", ssid);
     WiFi.mode(WIFI_STA);
-    WiFi.hostname(my_hostname);
-    WiFi.begin(ssid.c_str(), pw.c_str());
+    WiFi.hostname(configStore.hostname());
+    WiFi.begin(ssid, pw);
     WiFi.setSleepMode(WIFI_NONE_SLEEP);
 }
 
@@ -192,6 +258,7 @@ void onMqttPublish(uint16_t packetId) {
 
 void loop() {
     ArduinoOTA.handle();
+    feedSerialCli();
 }
 
 void all(RgbColor color) {
@@ -206,7 +273,7 @@ void setup_ota() {
     Serial.printf("OTA-wachtwoord is %s\n", ota.c_str());
 
     ArduinoOTA.setPort(8266);
-    ArduinoOTA.setHostname(my_hostname.c_str());
+    ArduinoOTA.setHostname(configStore.hostname());
     ArduinoOTA.setPassword(ota.c_str());
 
     ArduinoOTA.onStart([]() {
@@ -244,30 +311,15 @@ void setup_ota() {
     ArduinoOTA.begin();
 }
 
-String read(const char *fn) {
-    File f = LittleFS.open(fn, "r");
-    String r = f.readString();
-    f.close();
-    return r;
-}
-
-void store(const char *fn, String content) {
-    File f = LittleFS.open(fn, "w");
-    f.print(content);
-    f.close();
-}
-
 String pwgen() {
-    const char *filename = "/ota-password";
-    const char *passchars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxz123456789-#@;?";
-
-    String password = read(filename);
+    String password = config::getOtaPassword(configStore);
 
     if (password.length() == 0) {
+        const char *passchars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxz123456789-#@;?";
         for (int i = 0; i < 16; i++) {
             password.concat(passchars[random(strlen(passchars))]);
         }
-        store(filename, password);
+        config::setOtaPassword(configStore, password.c_str());
     }
 
     return password;
@@ -296,7 +348,7 @@ void setup_wifi_portal() {
     String ota = pwgen();
 
     WiFi.disconnect();
-    WiFi.softAP(my_hostname.c_str());
+    WiFi.softAP(configStore.hostname());
 
     delay(500);
     dns.setTTL(0);
@@ -323,10 +375,10 @@ void setup_wifi_portal() {
         "<p><input type=submit value=Opslaan>"
       "</form>";
 
-    String current = read("/wifi-ssid");
-    String pw = read("/wifi-password");
+    String current = config::getWifiSsid(configStore);
+    String pw = config::getWifiPassword(configStore);
 
-    html.replace("{hostname}",  my_hostname);
+    html.replace("{hostname}",  configStore.hostname());
     html.replace("{ssid}",      current.length() ? html_entities(current) : "(not set)");
     html.replace("{ota}",       html_entities(pwgen()));
 
@@ -352,11 +404,11 @@ void setup_wifi_portal() {
 
     http.on("/", HTTP_POST, []() {
         String pw = http.arg("password");
-        if (pw != "##**##**##**") {
-            store("/wifi-password", pw);
+        if (pw == "##**##**##**") {
+            pw = config::getWifiPassword(configStore);
         }
-        store("/wifi-ssid", http.arg("ssid"));
-        store("/ota-password", http.arg("ota"));
+        config::setWifiCredentials(configStore, http.arg("ssid").c_str(), pw.c_str());
+        config::setOtaPassword(configStore, http.arg("ota").c_str());
         http.sendHeader("Location", "/");
         http.send(302, "text/plain", "ok");
     });
@@ -374,7 +426,7 @@ void setup_wifi_portal() {
     });
 
     http.onNotFound([]() {
-        http.sendHeader("Location", "http://" + my_hostname + "/");
+        http.sendHeader("Location", "http://" + String(configStore.hostname()) + "/");
         http.send(302, "text/plain", "hoi");
     });
 
@@ -392,6 +444,7 @@ void setup_wifi_portal() {
                 all(RgbRed);
             }
         }
+        feedSerialCli();
         http.handleClient();
         dns.processNextRequest();
         ArduinoOTA.handle();
@@ -407,9 +460,8 @@ void setup_wifi_portal() {
 }
 
 void setup_wifi() {
-    String ssid = read("/wifi-ssid");
-    String pw = read("/wifi-password");
-    if (ssid.length() == 0 || drd->detectDoubleReset()) {
+    const char *ssid = config::getWifiSsid(configStore);
+    if (ssid[0] == '\0' || drd->detectDoubleReset()) {
         setup_wifi_portal();
     }
 
@@ -422,7 +474,7 @@ void setup_wifi() {
     mqttClient.onUnsubscribe(onMqttUnsubscribe);
     mqttClient.onMessage(onMqttMessage);
     mqttClient.onPublish(onMqttPublish);
-    mqttClient.setClientId(my_hostname.c_str());
+    mqttClient.setClientId(configStore.hostname());
     mqttClient.setServer(mqtt_server, 1883);
 
     setup_ota();
@@ -456,7 +508,15 @@ void setup() {
     Serial.print(F("ESP.getFreeSketchSpace(): "));
     Serial.println(ESP.getFreeSketchSpace());
 
-    LittleFS.begin();
+    if (!config::openConfigStorage()) {
+        Serial.println(F("Config storage failed"));
+        return;
+    }
+    config::migrateLegacySettings();
+    if (!configStore.begin()) {
+        Serial.println(F("Config store failed"));
+        return;
+    }
     FSInfo fs_info;
     LittleFS.info(fs_info);
     Serial.print(F("LittleFS totalBytes: "));
@@ -469,9 +529,11 @@ void setup() {
     String mac = WiFi.macAddress();
     mac.replace(F(":"), F(""));
     mac.toLowerCase();
-    my_hostname += mac;
+    const String defaultHostname = String(F("decennium-")) + mac;
+    config::applyDefaults(configStore, defaultHostname.c_str());
     Serial.print(F("My hostname: "));
-    Serial.println(my_hostname);
+    Serial.println(configStore.hostname());
 
+    registerSerialCliCommands();
     setup_wifi();
 }
