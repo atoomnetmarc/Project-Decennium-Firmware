@@ -128,7 +128,7 @@ void onWifiConnect(const WiFiEventStationModeGotIP &event) {
 
 void onWifiDisconnect(const WiFiEventStationModeDisconnected &event) {
     Serial.println("Disconnected from Wi-Fi.");
-    mqttReconnectTimer.detach(); // ensure we don't reconnect to MQTT while reconnecting to Wi-Fi
+    mqttReconnectTimer.detach(); // don't reconnect to MQTT while reconnecting to Wi-Fi
     wifiReconnectTimer.once(2, connectToWifi);
 }
 
@@ -330,7 +330,7 @@ String html_entities(String raw) {
     for (unsigned int i = 0; i < raw.length(); i++) {
         char c = raw.charAt(i);
         if (c >= '!' && c <= 'z' && c != '&' && c != '<' && c != '>') {
-            // printable ascii minus html and {}
+            // printable ASCII, except HTML characters and {}
             r += c;
         } else {
             r += Sprintf("&#%d;", raw.charAt(i));
