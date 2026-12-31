@@ -7,15 +7,28 @@
 
 #include "services/ConfigStore.h"
 
+#if defined(ESP32)
+#include <esp32/PreferencesStorage.h>
+#else
 #include <esp8266/LittleFsFileStorage.h>
+#endif
+#include <LittleFS.h>
 
 #include <cstdio>
 #include <cstring>
 
 namespace config {
     namespace {
-        esp8266::LittleFsFileStorage &fileStorage() {
-            static esp8266::LittleFsFileStorage instance("/cfg_");
+#if defined(ESP32)
+        using BoardStorage = esp32::PreferencesStorage;
+        const char *const STORAGE_NAME = "decennium"; // NVS namespace
+#else
+        using BoardStorage = esp8266::LittleFsFileStorage;
+        const char *const STORAGE_NAME = "/cfg_"; // Prefix of the file names
+#endif
+
+        BoardStorage &boardStorage() {
+            static BoardStorage instance(STORAGE_NAME);
             return instance;
         }
 
@@ -35,11 +48,11 @@ namespace config {
     }
 
     Storage &storage() {
-        return fileStorage();
+        return boardStorage();
     }
 
     bool openConfigStorage() {
-        return fileStorage().begin();
+        return boardStorage().begin();
     }
 
     void migrateLegacySettings() {

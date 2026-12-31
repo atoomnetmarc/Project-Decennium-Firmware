@@ -2,18 +2,10 @@
 #include <ArduinoOTA.h>
 #include <AsyncMqttClient.h>
 #include <DNSServer.h>
-#include <ESP8266WebServer.h>
-#include <ESP8266WiFi.h>
-#include <LittleFS.h>
-#include <NeoPixelBus.h>
 #include <Ticker.h>
 
-#define ESP8266_DRD_USE_RTC true
-#define DOUBLERESETDETECTOR_DEBUG true
-#define DRD_TIMEOUT 2
-#define DRD_ADDRESS 0
-#include <ESP_DoubleResetDetector.h>
-DoubleResetDetector *drd;
+#include "platform/Pins.h"
+#include "platform/Platform.h"
 
 #include "main.h"
 #include "services/ConfigStore.h"
@@ -26,6 +18,8 @@ DoubleResetDetector *drd;
 #ifndef PRODUCT_VERSION
 #define PRODUCT_VERSION "unknown"
 #endif
+
+DoubleResetDetector *drd;
 
 #define Sprintf(f, ...) ({ char* s; asprintf(&s, f, __VA_ARGS__); String r = s; free(s); r; })
 
@@ -91,7 +85,7 @@ static void registerSerialCliCommands() {
 // NeoPixelBus settings
 const uint16_t PixelCount = 15;
 #define colorSaturation 8
-NeoPixelBus<NeoGrbFeature, NeoEsp8266Uart1Sk6812Method> strip(PixelCount, (uint8_t)4);
+NeoPixelBus<NeoGrbFeature, platform::LedMethod> strip(PixelCount, LED_PIN);
 RgbColor RgbRed(colorSaturation, 0, 0);
 RgbColor RgbGreen(0, colorSaturation, 0);
 RgbColor RgbBlue(0, 0, colorSaturation);
@@ -101,8 +95,6 @@ RgbColor RgbBlack(0);
 AsyncMqttClient mqttClient;
 Ticker mqttReconnectTimer;
 
-WiFiEventHandler wifiConnectHandler;
-WiFiEventHandler wifiDisconnectHandler;
 Ticker wifiReconnectTimer;
 
 void connectToWifi() {
@@ -110,10 +102,7 @@ void connectToWifi() {
     const char *pw = config::getWifiPassword(configStore);
 
     Serial.printf("Connecting to Wi-Fi SSID %s...\n", ssid);
-    WiFi.mode(WIFI_STA);
-    WiFi.hostname(configStore.hostname());
-    WiFi.begin(ssid, pw);
-    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    platform::beginStation(configStore.hostname(), ssid, pw);
 }
 
 void connectToMqtt() {
@@ -121,12 +110,12 @@ void connectToMqtt() {
     mqttClient.connect();
 }
 
-void onWifiConnect(const WiFiEventStationModeGotIP &event) {
+void onWifiConnect() {
     Serial.println("Connected to Wi-Fi.");
     connectToMqtt();
 }
 
-void onWifiDisconnect(const WiFiEventStationModeDisconnected &event) {
+void onWifiDisconnect() {
     Serial.println("Disconnected from Wi-Fi.");
     mqttReconnectTimer.detach(); // don't reconnect to MQTT while reconnecting to Wi-Fi
     wifiReconnectTimer.once(2, connectToWifi);
@@ -259,6 +248,7 @@ void onMqttPublish(uint16_t packetId) {
 void loop() {
     ArduinoOTA.handle();
     feedSerialCli();
+    platform::loop(*drd);
 }
 
 void all(RgbColor color) {
@@ -342,7 +332,7 @@ String html_entities(String raw) {
 void setup_wifi_portal() {
     Serial.println("Start Wi-Fi AP for configuration.\n");
 
-    static ESP8266WebServer http(80);
+    static platform::HttpServer http(80);
     static DNSServer dns;
     static int num_networks = -1;
     String ota = pwgen();
@@ -394,8 +384,8 @@ void setup_wifi_portal() {
 
       opt.replace("{sel}",  ssid == current && !(found++) ? " selected" : "");
       opt.replace("{ssid}", html_entities(ssid));
-      opt.replace("{lock}", mode != ENC_TYPE_NONE ? "&#x1f512;" : "");
-      opt.replace("{1x}",   mode == ENC_TYPE_TKIP ? "(werkt niet: 802.1x wordt niet ondersteund)" : "");
+      opt.replace("{lock}", platform::isOpenNetwork(mode) ? "" : "&#x1f512;");
+      opt.replace("{1x}",   platform::isEnterpriseNetwork(mode) ? "(werkt niet: 802.1x wordt niet ondersteund)" : "");
       options += opt;
     }
     html.replace("{password}", found && pw.length() ? "##**##**##**" : "");
@@ -465,8 +455,7 @@ void setup_wifi() {
         setup_wifi_portal();
     }
 
-    wifiConnectHandler = WiFi.onStationModeGotIP(onWifiConnect);
-    wifiDisconnectHandler = WiFi.onStationModeDisconnected(onWifiDisconnect);
+    platform::onWifiEvents(onWifiConnect, onWifiDisconnect);
 
     mqttClient.onConnect(onMqttConnect);
     mqttClient.onDisconnect(onMqttDisconnect);
@@ -482,6 +471,7 @@ void setup_wifi() {
 }
 
 void setup() {
+    platform::begin();
     drd = new DoubleResetDetector(DRD_TIMEOUT, DRD_ADDRESS);
 
     strip.Begin();
@@ -491,18 +481,11 @@ void setup() {
     Serial.begin(115200);
     Serial.println("o hai");
 
-    Serial.print(F("ESP.getFullVersion(): "));
-    Serial.println(ESP.getFullVersion());
-    Serial.print(F("ESP.getResetReason(): "));
-    Serial.println(ESP.getResetReason());
-    Serial.print(F("ESP.getChipId(): "));
-    Serial.println(ESP.getChipId());
+    platform::printChipInfo();
     Serial.print(F("ESP.getCpuFreqMHz(): "));
     Serial.println(ESP.getCpuFreqMHz());
     Serial.print(F("ESP.getFlashChipSize(): "));
     Serial.println(ESP.getFlashChipSize());
-    Serial.print(F("ESP.getFlashChipRealSize(): "));
-    Serial.println(ESP.getFlashChipRealSize());
     Serial.print(F("ESP.getSketchSize(): "));
     Serial.println(ESP.getSketchSize());
     Serial.print(F("ESP.getFreeSketchSpace(): "));
@@ -517,16 +500,11 @@ void setup() {
         Serial.println(F("Config store failed"));
         return;
     }
-    FSInfo fs_info;
-    LittleFS.info(fs_info);
-    Serial.print(F("LittleFS totalBytes: "));
-    Serial.println(fs_info.totalBytes);
-    Serial.print(F("LittleFS usedBytes: "));
-    Serial.println(fs_info.usedBytes);
+    platform::printFileSystemInfo();
 
-    randomSeed(ESP.random());
+    randomSeed(platform::randomNumber());
 
-    String mac = WiFi.macAddress();
+    String mac = platform::macAddress();
     mac.replace(F(":"), F(""));
     mac.toLowerCase();
     const String defaultHostname = String(F("decennium-")) + mac;
