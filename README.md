@@ -2,6 +2,8 @@ This is the firmware for this PCB: https://github.com/atoomnetmarc/Project-Decen
 
 # Demo
 
+Try the board in your browser: <https://atoomnetmarc.github.io/Project-Decennium-Firmware/>
+
 The [browser demo](demo/README.md) runs the firmware on an emulated ESP32-S2 and shows which hackerspaces are open.
 
 # Boards
