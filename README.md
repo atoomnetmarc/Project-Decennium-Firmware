@@ -1,5 +1,20 @@
 This is the firmware for this PCB: https://github.com/atoomnetmarc/Project-Decennium
 
+# Demo
+
+The [browser demo](demo/README.md) runs the firmware on an emulated ESP32-S2 and shows which hackerspaces are open.
+
+# Boards
+
+The firmware supports two boards that fit in the same position on the PCB:
+
+| Board | PlatformIO environment |
+| ----- | ---------------------- |
+| Wemos D1 mini (ESP8266) | `d1_mini-ota` or `d1_mini-serial` |
+| Wemos S2 Mini (ESP32-S2) | `lolin_s2_mini-serial` |
+
+The S2 Mini support is tested only in the [browser demo](demo/README.md), not on real hardware.
+
 # OTA Password
 
 Copy `local_env-example.ini` to `local_env.ini` and fill in your own `hostname` and `ota_password`.

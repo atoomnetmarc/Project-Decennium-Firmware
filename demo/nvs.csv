@@ -1,0 +1,4 @@
+key,type,encoding,value
+decennium,namespace,,
+wifi0_ssid,data,string,Decennium-demo
+wifi0_pass,data,string,
