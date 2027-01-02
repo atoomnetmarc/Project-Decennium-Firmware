@@ -9,6 +9,8 @@ The page plays the MQTT server. The states of the hackerspaces are live or simul
 
 The real board gets each change over MQTT from `hoera10jaar.revspace.nl`, so it is truly live. A browser cannot connect to that server, because it has no MQTT over websocket.
 
+`www/demo.css` gives the page the look of [DevicePortal](https://github.com/atoomnetmarc/DevicePortal).
+
 # Build and run
 
 You need PlatformIO, Python 3 and curl. PlatformIO also needs `Firmware/local_env.ini`: copy it from `Firmware/local_env-example.ini`. The demo does not use its values.
